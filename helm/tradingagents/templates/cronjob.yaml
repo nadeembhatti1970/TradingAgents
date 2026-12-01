@@ -34,6 +34,10 @@ spec:
               args:
                 - |
                   status=0
+                  tradingagents preflight --ticker {{ .Values.run.etf | default "ISF.L" | quote }} || {
+                    echo "Preflight failed; no analyses were run"
+                    exit 1
+                  }
                   {{- if .Values.run.etf }}
                   tickers="$(tradingagents etf-holdings {{ .Values.run.etf | quote }} --top {{ .Values.run.topN }})" || tickers=""
                   if [ -z "$tickers" ] || [ "$(echo "$tickers" | wc -w)" -lt {{ .Values.run.topN }} ]; then

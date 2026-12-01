@@ -17,6 +17,7 @@ from statistics import fmean
 
 from tradingagents.agents.rating import RATING_REVIEW
 from tradingagents.brokers.trading212 import symbol_from_t212
+from tradingagents.execution_audit import ExecutionSummary, scan_executions
 from tradingagents.memory import TradingMemoryLog
 from tradingagents.memory.settlement import fetch_returns, resolve_benchmark
 from tradingagents.trend import (
@@ -186,6 +187,7 @@ class PerformanceReport:
     gate_detail: str
     trend_overlay: bool = False
     broker: dict | None = None
+    execution: ExecutionSummary | None = None
 
     def as_dict(self) -> dict:
         costs = asdict(self.costs)
@@ -211,6 +213,7 @@ class PerformanceReport:
             "gate": self.gate,
             "gate_detail": self.gate_detail,
             "broker": self.broker,
+            "execution": self.execution.as_dict() if self.execution else None,
         }
 
     def render(self) -> str:
@@ -304,6 +307,8 @@ class PerformanceReport:
             f"- {costs.note}",
             "",
         ])
+        if self.execution is not None:
+            lines.extend(self.execution.render())
         if self.broker is not None:
             lines.extend(self._broker_lines())
         return "\n".join(lines)
@@ -598,6 +603,8 @@ def build_report(
         for days in holding_days
     ]
     gate, detail = evaluate_gate(windows)
+    broker_report = scan_broker(config) if broker else None
+    execution = scan_executions(config, entries, broker_report)
     return PerformanceReport(
         as_of=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         memory_log=str(config.get("memory_log_path") or ""),
@@ -606,5 +613,6 @@ def build_report(
         gate=gate,
         gate_detail=detail,
         trend_overlay=trend_overlay,
-        broker=scan_broker(config) if broker else None,
+        broker=broker_report,
+        execution=execution,
     )

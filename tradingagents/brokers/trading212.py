@@ -8,7 +8,7 @@ import math
 import os
 import sqlite3
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
@@ -548,6 +548,32 @@ def action_for_rating(rating: str) -> str | None:
     }.get(rating)
 
 
+def _business_days_between(start: date, end: date) -> int:
+    """Weekday count from ``start`` to ``end`` (holidays are ignored)."""
+    if end <= start:
+        return 0
+    days = 0
+    cursor = start
+    while cursor < end:
+        cursor += timedelta(days=1)
+        if cursor.weekday() < 5:
+            days += 1
+    return days
+
+
+def _position_age_days(position: dict, trade_date: str) -> int | None:
+    """Trading days since the position was opened, or None when unknown."""
+    created = position.get("createdAt")
+    if not created:
+        return None
+    try:
+        start = datetime.fromisoformat(str(created).replace("Z", "+00:00")).date()
+        end = date.fromisoformat(trade_date)
+    except (TypeError, ValueError):
+        return None
+    return _business_days_between(start, end)
+
+
 def execute_trade(
     *,
     symbol: str,
@@ -562,6 +588,7 @@ def execute_trade(
     order_type: str = "limit",
     stop_loss: float | None = None,
     rest_at_entry: bool = False,
+    min_holding_days: int = 0,
     client: Trading212Client | None = None,
 ) -> dict[str, Any]:
     """Submit one guarded order; returns an explicit skip or order receipt.
@@ -641,6 +668,18 @@ def execute_trade(
         }
 
     if action == "Buy":
+        if min_holding_days > 0:
+            existing = client.position(ticker)
+            if existing is not None:
+                age = _position_age_days(existing, trade_date)
+                if age is not None and age < min_holding_days:
+                    return {
+                        "status": "skipped",
+                        "reason": (
+                            f"Cooldown: position held {age} of {min_holding_days} trading "
+                            "days; no add was submitted."
+                        ),
+                    }
         affordable_value = min(max_buy_value, account["available_to_trade"])
         if affordable_value <= 0:
             return {
@@ -686,6 +725,26 @@ def execute_trade(
             raise Trading212Error(
                 "Trading 212 did not return a valid current price for the open position."
             )
+        if min_holding_days > 0:
+            age = _position_age_days(position, trade_date)
+            stop_value = None
+            if stop_loss is not None:
+                try:
+                    stop_value = float(stop_loss)
+                except (TypeError, ValueError):
+                    stop_value = None
+            if (
+                age is not None
+                and age < min_holding_days
+                and (stop_value is None or current_price > stop_value)
+            ):
+                return {
+                    "status": "skipped",
+                    "reason": (
+                        f"Cooldown: position held {age} of {min_holding_days} trading "
+                        "days; no exit unless the stop is hit."
+                    ),
+                }
         quantity = -available
         order_value = 0.0
 

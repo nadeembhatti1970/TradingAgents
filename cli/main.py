@@ -256,6 +256,53 @@ def performance(
         console.print(f"\n[green]Performance report saved to:[/green] {path.resolve()}")
 
 
+@app.command()
+def preflight(
+    ticker: str = typer.Option(
+        "ISF.L", "--ticker", help="Benchmark or ETF price to check before the run"
+    ),
+    skip_broker: bool = typer.Option(
+        False, "--skip-broker", help="Skip the Trading 212 account check"
+    ),
+):
+    """Fail fast when Yahoo prices or the Trading 212 account are unavailable."""
+    from datetime import date, timedelta
+
+    from tradingagents.brokers.trading212 import Trading212Client
+    from tradingagents.dataflows.vendors.yahoo.market import get_closes
+
+    today = date.today()
+    start = (today - timedelta(days=10)).isoformat()
+    try:
+        closes = get_closes(ticker, start, today.isoformat())
+        if closes is None or len(closes) == 0:
+            raise RuntimeError("no closes returned")
+        console.print(
+            f"[green]Preflight: Yahoo prices OK[/green] {ticker} ({len(closes)} closes)"
+        )
+    except Exception as exc:
+        console.print(
+            f"[red]Preflight failed: Yahoo prices unavailable for {ticker}: {exc}[/red]"
+        )
+        raise typer.Exit(code=1) from None
+
+    if skip_broker:
+        return
+    try:
+        client = Trading212Client.from_env(DEFAULT_CONFIG.get("trade_mode", "practice"))
+        summary = client.account_summary()
+        positions = client.positions()
+        pending = client.pending_orders()
+        cash = (summary.get("cash") or {}).get("availableToTrade")
+        console.print(
+            f"[green]Preflight: Trading 212 OK[/green] {summary.get('currency')} cash "
+            f"{cash}; {len(positions)} positions; {len(pending)} pending"
+        )
+    except Exception as exc:
+        console.print(f"[red]Preflight failed: Trading 212 unavailable: {exc}[/red]")
+        raise typer.Exit(code=1) from None
+
+
 # The plans `login` and `logout` take: the providers signed in to, not keyed.
 Plan = StrEnum("Plan", {name: name for name in SIGNED_IN_PROVIDERS})
 

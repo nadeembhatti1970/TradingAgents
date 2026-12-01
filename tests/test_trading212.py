@@ -763,3 +763,75 @@ def test_client_exposes_account_pending_and_fill_details():
         {"order": {"id": 2, "status": "FILLED"}, "fill": {"price": 12.5}}
     ]
     assert details.order_history() == [{"id": 2, "status": "FILLED"}]
+
+
+@pytest.mark.unit
+def test_cooldown_blocks_a_sell_inside_the_minimum_holding(tmp_path):
+    client = _Client(position={
+        "quantityAvailableForTrading": 2.5, "currentPrice": 35,
+        "createdAt": f"{date.today().isoformat()}T10:00:00+00:00",
+    })
+    result = execute_trade(
+        symbol="AAPL", trade_date=date.today().isoformat(), action="Sell",
+        limit_price=40, mode="practice", max_buy_value=0, data_dir=tmp_path,
+        min_holding_days=20, client=client,
+    )
+    assert result["status"] == "skipped"
+    assert "Cooldown" in result["reason"]
+    assert client.orders == []
+
+
+@pytest.mark.unit
+def test_cooldown_allows_a_stop_out_inside_the_holding(tmp_path):
+    client = _Client(position={
+        "quantityAvailableForTrading": 2.5, "currentPrice": 30,
+        "createdAt": f"{date.today().isoformat()}T10:00:00+00:00",
+    })
+    result = execute_trade(
+        symbol="AAPL", trade_date=date.today().isoformat(), action="Sell",
+        limit_price=40, stop_loss=35, mode="practice", max_buy_value=0,
+        data_dir=tmp_path, min_holding_days=20, client=client,
+    )
+    assert result["status"] == "submitted"
+    assert client.orders == [("AAPL_US_EQ", -2.5, 40)]
+
+
+@pytest.mark.unit
+def test_cooldown_allows_an_exit_after_the_holding(tmp_path):
+    client = _Client(position={
+        "quantityAvailableForTrading": 2.5, "currentPrice": 35,
+        "createdAt": f"{(date.today() - timedelta(days=40)).isoformat()}T10:00:00+00:00",
+    })
+    result = execute_trade(
+        symbol="AAPL", trade_date=date.today().isoformat(), action="Sell",
+        limit_price=40, mode="practice", max_buy_value=0, data_dir=tmp_path,
+        min_holding_days=20, client=client,
+    )
+    assert result["status"] == "submitted"
+
+
+@pytest.mark.unit
+def test_cooldown_blocks_an_add_inside_the_holding(tmp_path):
+    client = _Client(position={
+        "quantityAvailableForTrading": 3.333, "currentPrice": 30,
+        "createdAt": f"{date.today().isoformat()}T10:00:00+00:00",
+    })
+    result = execute_trade(
+        symbol="AAPL", trade_date=date.today().isoformat(), action="Buy",
+        limit_price=30, mode="practice", max_buy_value=100, data_dir=tmp_path,
+        min_holding_days=20, client=client,
+    )
+    assert result["status"] == "skipped"
+    assert "Cooldown" in result["reason"]
+    assert client.orders == []
+
+
+@pytest.mark.unit
+def test_cooldown_allows_a_new_buy(tmp_path):
+    client = _Client()
+    result = execute_trade(
+        symbol="AAPL", trade_date=date.today().isoformat(), action="Buy",
+        limit_price=30, mode="practice", max_buy_value=100, data_dir=tmp_path,
+        min_holding_days=20, client=client,
+    )
+    assert result["status"] == "submitted"

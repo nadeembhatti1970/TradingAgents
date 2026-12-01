@@ -21,6 +21,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_T212_MAX_BUY_VALUE":    "t212_max_buy_value",
     "TRADINGAGENTS_T212_MAX_DAILY_BUY_VALUE": "t212_max_daily_buy_value",
     "TRADINGAGENTS_T212_AUTO_PORTFOLIO":   "t212_auto_portfolio",
+    "TRADINGAGENTS_MIN_HOLDING_DAYS":      "min_holding_days",
     "TRADINGAGENTS_OUTPUT_LANGUAGE":      "output_language",
     "TRADINGAGENTS_MAX_DEBATE_ROUNDS":    "max_debate_rounds",
     "TRADINGAGENTS_MAX_RISK_ROUNDS":      "max_risk_discuss_rounds",
@@ -141,6 +142,9 @@ def build_default_config() -> dict:
         # the portfolio agents size against the real book. Opt-in: a run should
         # not query a broker unless the caller asked it to.
         "t212_auto_portfolio": False,
+        # No add or exit inside this many trading days unless the hard stop is
+        # hit. 0 disables the cooldown.
+        "min_holding_days": 0,
         "deep_think_llm": "gpt-6-sol",
         "quick_think_llm": "gpt-6-luna",
         # When None, each provider's client falls back to its own default endpoint

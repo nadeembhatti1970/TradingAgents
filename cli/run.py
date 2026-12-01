@@ -567,6 +567,7 @@ def _execute_trading212(config: dict, selections: dict, final_state: dict):
         order_type=order_type,
         stop_loss=stop_loss,
         rest_at_entry=False,
+        min_holding_days=config.get("min_holding_days", 0),
         mode=config.get("trade_mode", "practice"),
         max_buy_value=config.get("t212_max_buy_value", 0.0),
         max_daily_buy_value=config.get("t212_max_daily_buy_value", 0.0),

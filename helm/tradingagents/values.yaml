@@ -59,6 +59,8 @@ config:
     TRADINGAGENTS_MAX_TOKENS: "8192"
     # Give the agents the practice/live account's cash and positions.
     TRADINGAGENTS_T212_AUTO_PORTFOLIO: "true"
+    # No add or exit inside 20 trading days unless the hard stop is hit.
+    TRADINGAGENTS_MIN_HOLDING_DAYS: "20"
     # StockTwits and Reddit have no usable coverage of LSE tickers; news-only sentiment.
     TRADINGAGENTS_SENTIMENT_SOCIAL: "false"
     TYPESAFE_BASE_URL: https://openrouter.ai/api
