@@ -11,10 +11,12 @@ from cli.models import AnalystType, AssetType
 from cli.prompts import filter_analysts_for_asset_type, parse_analysts
 from cli.run import run_analysis
 from tradingagents.backtest import iter_grid, run_backtest, summarize
+from tradingagents.costs import CostModel
 from tradingagents.default_config import DEFAULT_CONFIG, normalize_trade_mode
 from tradingagents.llm_clients.openai_client import SIGNED_IN_PROVIDERS
 from tradingagents.performance import build_report
 from tradingagents.portfolio import load_portfolio
+from tradingagents.portfolio_sim import SimulationPolicy, build_simulation
 
 # prompt_toolkit's win32 output module is importable only on Windows (it asserts
 # the platform at import time), so gate on the platform rather than catching the
@@ -254,6 +256,86 @@ def performance(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(report.render() + "\n", encoding="utf-8")
         console.print(f"\n[green]Performance report saved to:[/green] {path.resolve()}")
+
+
+@app.command()
+def simulate(
+    memory_log: str = typer.Option(
+        None, "--memory-log", help="Memory log to simulate; defaults to the configured path"
+    ),
+    results_dir: str = typer.Option(
+        None, "--results-dir", help="Results directory holding costs.jsonl and reports/"
+    ),
+    start: str = typer.Option(None, "--start", help="First price date, YYYY-MM-DD"),
+    end: str = typer.Option(None, "--end", help="Last price date, YYYY-MM-DD"),
+    cash: float = typer.Option(10_000.0, "--cash", help="Initial cash"),
+    max_invested: float = typer.Option(1.0, "--max-invested", help="Maximum invested fraction"),
+    max_position: float = typer.Option(0.15, "--max-position", help="Maximum single-position fraction"),
+    no_trade_bps: float = typer.Option(25.0, "--no-trade-bps", help="Ignore smaller rebalances"),
+    trend_overlay: bool = typer.Option(
+        False, "--trend-overlay/--no-trend-overlay",
+        help="Apply the 200-day/relative-strength overlay",
+    ),
+    holdout: float = typer.Option(0.20, "--holdout", help="Fraction of dates reserved for holdout"),
+    save: bool = typer.Option(False, "--save/--no-save", help="Write simulation.md"),
+    json_output: bool = typer.Option(False, "--json", help="Print JSON instead of markdown"),
+):
+    """Walk the decision log forward as one portfolio with cash and real costs."""
+    from datetime import date, timedelta
+
+    from tradingagents.dataflows.vendors.yahoo.market import get_closes
+    from tradingagents.memory import TradingMemoryLog
+    from tradingagents.memory.settlement import resolve_benchmark
+
+    if not 0 < max_invested <= 1:
+        console.print("[red]--max-invested must be in (0, 1].[/red]")
+        raise typer.Exit(code=1) from None
+    if not 0 < max_position <= 1 or not 0 <= holdout < 1:
+        console.print("[red]--max-position and --holdout are out of range.[/red]")
+        raise typer.Exit(code=1) from None
+
+    config = DEFAULT_CONFIG.copy()
+    if memory_log:
+        config["memory_log_path"] = memory_log
+    if results_dir:
+        config["results_dir"] = results_dir
+    entries = TradingMemoryLog(config).load_entries()
+    if not entries:
+        console.print("[red]No decisions in the memory log.[/red]")
+        raise typer.Exit(code=1) from None
+
+    tickers = sorted({str(entry["ticker"]) for entry in entries})
+    start_date = start or (
+        date.fromisoformat(min(str(entry["date"]) for entry in entries)) - timedelta(days=7)
+    ).isoformat()
+    end_date = end or date.today().isoformat()
+    prices = {
+        ticker: get_closes(ticker, start_date, end_date) for ticker in tickers
+    }
+    benchmark_ticker = resolve_benchmark(tickers[0], config)
+    benchmark = get_closes(benchmark_ticker, start_date, end_date)
+    policy = SimulationPolicy(
+        initial_cash=cash,
+        max_invested=max_invested,
+        max_position=max_position,
+        no_trade_bps=no_trade_bps,
+        trend_overlay=trend_overlay,
+        holdout_fraction=holdout,
+        cost_model=CostModel(),
+    )
+    result = build_simulation(
+        entries, prices, benchmark, policy,
+        start=start_date, end=end_date, trend_config=config,
+    )
+    if json_output:
+        console.print_json(data=result.as_dict())
+    else:
+        console.print(result.render())
+    if save:
+        path = Path(config["results_dir"]) / "simulation.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(result.render() + "\n", encoding="utf-8")
+        console.print(f"\n[green]Simulation saved to:[/green] {path.resolve()}")
 
 
 @app.command()

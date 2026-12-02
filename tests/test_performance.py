@@ -42,8 +42,8 @@ def _costs(**overrides):
 
 def _window(days, count, *, rating="Overweight", alpha=0.01, net=0.003):
     rows = [
-        ScoreRow("AAPL", "2026-01-01", rating, alpha, alpha, net)
-        for _ in range(count)
+        ScoreRow("AAPL", f"2026-01-{index % 6 + 1:02d}", rating, alpha, alpha, net)
+        for index in range(count)
     ]
     return WindowScore(days, rows=rows)
 
@@ -52,13 +52,15 @@ def _mixed_window(days, count=30):
     rows = []
     for index in range(count):
         if index < count // 2:
+            date = f"2026-01-{index % 6 + 1:02d}"
             rows.append(ScoreRow(
-                "AAPL", "2026-01-01", "Overweight", 0.02, 0.02, 0.013,
+                "AAPL", date, "Overweight", 0.02, 0.02, 0.013,
                 target_weight=1.25,
             ))
         else:
+            date = f"2026-01-{index % 6 + 1:02d}"
             rows.append(ScoreRow(
-                "MSFT", "2026-01-01", "Underweight", -0.01, -0.01, -0.017,
+                "MSFT", date, "Underweight", -0.01, -0.01, -0.017,
                 target_weight=0.5,
             ))
     return WindowScore(days, rows=rows)
@@ -214,7 +216,7 @@ def test_scan_costs_counts_duplicate_runs_and_the_position_cost(tmp_path):
     assert costs.estimated_usd == pytest.approx(0.9)
     assert costs.duplicate_usd == pytest.approx(0.3)
     assert costs.position_value == 50
-    assert costs.cost_per_position == pytest.approx(0.006)
+    assert costs.cost_per_position == pytest.approx(0.00474)
     assert costs.cost_for("AAPL", "2026-01-01") == pytest.approx(0.2)
     assert costs.cost_for("UNKNOWN", "2026-01-01") == pytest.approx(0.3)
 

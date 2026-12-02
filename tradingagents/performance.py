@@ -17,6 +17,7 @@ from statistics import fmean
 
 from tradingagents.agents.rating import RATING_REVIEW
 from tradingagents.brokers.trading212 import symbol_from_t212
+from tradingagents.costs import CostModel
 from tradingagents.execution_audit import ExecutionSummary, scan_executions
 from tradingagents.memory import TradingMemoryLog
 from tradingagents.memory.settlement import fetch_returns, resolve_benchmark
@@ -171,10 +172,14 @@ class CostSummary:
     cost_per_position: float | None
     round_trip: float
     note: str
+    cost_model: CostModel | None = None
     by_key: dict[tuple[str, str], float] = field(default_factory=dict, repr=False)
 
     def cost_for(self, ticker: str, date: str) -> float:
         return self.by_key.get((ticker, date), self.average_usd)
+
+    def round_trip_for(self, ticker: str) -> float:
+        return self.cost_model.round_trip(ticker) if self.cost_model else self.round_trip
 
 
 @dataclass
@@ -301,9 +306,10 @@ class PerformanceReport:
             lines.append("- Position value: not configured; only the round-trip estimate is applied.")
         lines.extend([
             (
-                f"- Round-trip stamp/spread estimate: {costs.round_trip:.2%}; net alpha "
-                "in the tables subtracts both this and the LLM share."
+                f"- Round-trip stamp/spread estimate: {costs.round_trip:.2%} (UK); "
+                "net alpha in the tables uses the instrument-aware cost where available."
             ),
+            f"- Cost model: {costs.cost_model.describe() if costs.cost_model else 'legacy fixed estimate'}",
             f"- {costs.note}",
             "",
         ])
@@ -391,7 +397,7 @@ def _net_alpha(alpha: float, ticker: str, date: str, costs: CostSummary) -> floa
     extra = 0.0
     if costs.position_value > 0:
         extra = costs.cost_for(ticker, date) / costs.position_value
-    return alpha - costs.round_trip - extra
+    return alpha - costs.round_trip_for(ticker) - extra
 
 
 def score_window(
@@ -455,21 +461,58 @@ def score_window(
     return window
 
 
+def _bootstrap_ci(window: WindowScore | None, key: str, iterations: int = 1000):
+    """Cluster bootstrap by decision date, so overlapping calls are not independent."""
+    if window is None:
+        return None
+    rows = window.scored()
+    by_date: dict[str, list[ScoreRow]] = {}
+    for row in rows:
+        by_date.setdefault(row.date, []).append(row)
+    dates = list(by_date)
+    if len(dates) < 2:
+        return None
+    import random
+
+    rng = random.Random(0)
+    means: list[float] = []
+    for _ in range(iterations):
+        sample = [rng.choice(dates) for _ in dates]
+        sample_rows = [row for date in sample for row in by_date[date]]
+        basket = WindowScore(window.holding_days, rows=sample_rows).basket_scores().get(key)
+        if basket is not None:
+            means.append(basket.mean_net)
+    if not means:
+        return None
+    means.sort()
+    return means[int(0.025 * len(means))], means[int(0.975 * len(means))]
+
+
 def evaluate_gate(windows: list[WindowScore]) -> tuple[str, str]:
     """The measurement gate: 30 directional decisions at 5 and 20 days.
 
-    A pass needs the target-weight basket to beat the equal-weight basket and
-    be positive net of costs at both horizons, with a direction hit >= 50%.
+    A pass needs the target-weight basket to beat equal-weight and be positive
+    net of costs at both horizons, with a >=50% direction hit. The confidence
+    interval bootstraps whole decision dates, so a burst of same-day calls does
+    not masquerade as independent evidence.
     """
     by_days = {window.holding_days: window for window in windows}
     five = by_days.get(5)
     twenty = by_days.get(20)
     directional_5 = five.directional() if five else []
     directional_20 = twenty.directional() if twenty else []
-    if len(directional_5) < _GATE_DECISIONS or len(directional_20) < _GATE_DECISIONS:
+    dates_5 = {row.date for row in directional_5}
+    dates_20 = {row.date for row in directional_20}
+    if (
+        len(directional_5) < _GATE_DECISIONS
+        or len(directional_20) < _GATE_DECISIONS
+        or len(dates_5) < 5
+        or len(dates_20) < 5
+    ):
         return "INSUFFICIENT DATA", (
-            f"5-day directional decisions {len(directional_5)}/{_GATE_DECISIONS}; "
-            f"20-day {len(directional_20)}/{_GATE_DECISIONS}. Keep the measurement phase running."
+            f"5-day directional decisions {len(directional_5)}/{_GATE_DECISIONS} over "
+            f"{len(dates_5)} dates; 20-day {len(directional_20)}/{_GATE_DECISIONS} over "
+            f"{len(dates_20)} dates. Need 30 decisions and at least 5 independent dates."
         )
 
     def basket(window: WindowScore | None, key: str) -> BasketScore:
@@ -478,6 +521,8 @@ def evaluate_gate(windows: list[WindowScore]) -> tuple[str, str]:
 
     target_5, equal_5 = basket(five, "target"), basket(five, "equal")
     target_20, equal_20 = basket(twenty, "target"), basket(twenty, "equal")
+    ci_5 = _bootstrap_ci(five, "target")
+    ci_20 = _bootstrap_ci(twenty, "target")
 
     def hit_rate(rows: list[ScoreRow]) -> float:
         return sum(
@@ -485,17 +530,28 @@ def evaluate_gate(windows: list[WindowScore]) -> tuple[str, str]:
         ) / len(rows)
 
     hit_5 = hit_rate(directional_5)
+    ci_text = (
+        f"{ci_5[0]:+.2%}..{ci_5[1]:+.2%}" if ci_5 is not None else "n/a"
+    )
+    ci20_text = (
+        f"{ci_20[0]:+.2%}..{ci_20[1]:+.2%}" if ci_20 is not None else "n/a"
+    )
     detail = (
-        f"5-day target-weight net {target_5.mean_net:+.2%} vs equal-weight "
-        f"{equal_5.mean_net:+.2%}; 20-day target-weight net {target_20.mean_net:+.2%} "
-        f"vs equal-weight {equal_20.mean_net:+.2%}; 5-day direction hit {hit_5:.0%}. "
-        "Need target > equal and > 0 at both horizons, and hit >= 50%."
+        f"5-day target-weight net {target_5.mean_net:+.2%} "
+        f"(95% date-bootstrap CI {ci_text}) vs equal-weight {equal_5.mean_net:+.2%}; "
+        f"20-day target-weight net {target_20.mean_net:+.2%} "
+        f"(95% CI {ci20_text}) vs equal-weight {equal_20.mean_net:+.2%}; "
+        f"5-day direction hit {hit_5:.0%}. "
+        f"Independent dates: 5-day {len(dates_5)}, 20-day {len(dates_20)}. "
+        "Need the 5-day CI lower bound > 0, target > equal, and hit >= 50%."
     )
     if (
         target_5.mean_net <= 0
         or target_20.mean_net <= 0
         or target_5.mean_net < equal_5.mean_net
         or target_20.mean_net < equal_20.mean_net
+        or ci_5 is None
+        or ci_5[0] <= 0
         or hit_5 < 0.5
     ):
         return "FAIL", detail
@@ -536,17 +592,22 @@ def scan_costs(config: dict, entries: list[dict], position_value: float | None =
         if position_value is not None and position_value > 0
         else float(config.get("t212_max_buy_value") or 0.0)
     )
-    cost_per_position = average / value if value > 0 and average > 0 else None
+    cost_model = CostModel()
+    cost_per_position = (
+        average * cost_model.usd_to_account / value
+        if value > 0 and average > 0 else None
+    )
+    note = (
+        f"LLM costs are USD and converted at {cost_model.usd_to_account:.2f} per account "
+        "unit. Trading cost is instrument-aware: UK stamp duty applies to LSE buys only."
+    )
     if records == 0:
         note = "No costs.jsonl records yet; LLM cost is not included in the net figures."
     elif records < runs:
         note = (
             f"Only {records} of {runs} run directories have recorded costs; the estimate "
-            "applies their average to every run. LLM costs are USD; positions use the "
-            "account currency."
+            f"applies their average to every run. {note}"
         )
-    else:
-        note = "LLM costs are USD; positions use the account currency."
     return CostSummary(
         total_usd=total,
         records=records,
@@ -560,6 +621,7 @@ def scan_costs(config: dict, entries: list[dict], position_value: float | None =
         cost_per_position=cost_per_position,
         round_trip=_ROUND_TRIP_COST,
         note=note,
+        cost_model=cost_model,
         by_key=by_key,
     )
 
