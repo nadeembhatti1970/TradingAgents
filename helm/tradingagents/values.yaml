@@ -1,6 +1,6 @@
 image:
   repository: nadeembhatti/tradingagents
-  tag: sha-054dd7c1e4f7c05b2bf9110ddcaba39ea84b64cf
+  tag: sha-5793718af50a1cff1305eec51ee3afc7ad8635d8
   pullPolicy: IfNotPresent
 
 # One CronJob run analyses every ticker with today's date.
