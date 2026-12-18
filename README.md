@@ -435,9 +435,10 @@ ls -lh /mnt/ssd/backups/tradingagents-*.tar.gz
 ```
 
 It archives the PVC to `/mnt/ssd/backups/tradingagents-<UTC>.tar.gz`, checks
-gzip integrity and size, and keeps 14 days. The matching systemd user units are
-in this repository; copy them into `~/.config/systemd/user/` and enable them
-once:
+gzip integrity and size, keeps 14 days, and writes a second small copy to
+`~/backups/tradingagents/` so an SSD failure does not lose the archive too. The
+matching systemd user units are in this repository; copy them into
+`~/.config/systemd/user/` and enable them once:
 
 ```bash
 install -m 0644 scripts/ta-backup-ssd.service scripts/ta-backup-ssd.timer \

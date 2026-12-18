@@ -19,6 +19,9 @@ export PATH="$HOME/.rd/bin:$HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 NAMESPACE="${NAMESPACE:-tradingagents}"
 PVC="${PVC:-tradingagents-data}"
 DEST="${DEST:-/mnt/ssd/backups}"
+# A second copy on the host's internal disk protects against SSD failure. It is
+# small (the archive is a few MB), so keep it alongside the SSD copy.
+LOCAL_COPY="${LOCAL_COPY:-$HOME/backups/tradingagents}"
 LOG="${LOG:-$HOME/backups/ta-backup.log}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
 KUBECTL="${KUBECTL:-kubectl}"
@@ -68,6 +71,11 @@ if "$KUBECTL" -n "$NAMESPACE" exec "$pod" -- tar czf - -C /data . \
   fi
   mv "$tmp" "$out" && sync
   log "OK $out $size bytes"
+  if mkdir -p "$LOCAL_COPY" 2>/dev/null && cp -a "$out" "$LOCAL_COPY/" 2>/dev/null; then
+    log "OK local copy $LOCAL_COPY/$(basename "$out")"
+  else
+    log "WARN local copy failed: $LOCAL_COPY"
+  fi
 else
   log "FAIL tar: $(tail -1 /tmp/ta-backup.err 2>/dev/null)"
   rm -f "$tmp"
@@ -75,4 +83,6 @@ else
 fi
 
 find "$DEST" -maxdepth 1 -name 'tradingagents-*.tar.gz' \
+  -mtime +"$RETENTION_DAYS" -delete 2>/dev/null
+find "$LOCAL_COPY" -maxdepth 1 -name 'tradingagents-*.tar.gz' \
   -mtime +"$RETENTION_DAYS" -delete 2>/dev/null
