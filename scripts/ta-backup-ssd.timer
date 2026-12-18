@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly TradingAgents backup to external SSD
+
+[Timer]
+OnCalendar=*-*-* 02:45:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

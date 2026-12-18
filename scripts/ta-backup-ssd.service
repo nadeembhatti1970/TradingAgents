@@ -1,0 +1,6 @@
+[Unit]
+Description=TradingAgents PVC archive to external SSD
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/ta-backup-ssd.sh

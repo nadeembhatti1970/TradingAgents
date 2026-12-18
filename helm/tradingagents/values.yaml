@@ -74,8 +74,16 @@ secrets:
 persistence:
   enabled: true
   size: 2Gi
+  # The live minione-rancher cluster backs local-path with the external SSD
+  # (the Rancher Desktop VM disk is bind-mounted from /mnt/ssd). Keep the
+  # default storage class so a reinstall uses the same provisioner.
   storageClass: ""
+  accessMode: ReadWriteOnce
   existingClaim: ""
+  # Optional: bind to a specific pre-created PV, e.g. a hostPath PV on the
+  # external SSD. Prefer a Retain policy for that PV so the data survives a
+  # Helm uninstall or cluster rebuild.
+  volumeName: ""
 
 resources:
   requests:

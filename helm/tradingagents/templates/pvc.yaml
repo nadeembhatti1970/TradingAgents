@@ -4,9 +4,12 @@ kind: PersistentVolumeClaim
 metadata:
   name: {{ include "tradingagents.claimName" . }}
 spec:
-  accessModes: ["ReadWriteOnce"]
+  accessModes: [{{ .Values.persistence.accessMode | default "ReadWriteOnce" | quote }}]
   {{- with .Values.persistence.storageClass }}
   storageClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.persistence.volumeName }}
+  volumeName: {{ . | quote }}
   {{- end }}
   resources:
     requests:

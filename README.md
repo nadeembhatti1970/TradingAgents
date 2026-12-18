@@ -184,7 +184,7 @@ helm upgrade --install tradingagents oci://registry-1.docker.io/<dockerhub-user>
 | `config.maxDailyBuyValue` | `"250"` | `TRADINGAGENTS_T212_MAX_DAILY_BUY_VALUE`; total buy value per day across all orders; `0` disables the cap |
 | `config.extra` | `{}` | Further `TRADINGAGENTS_*` settings, as a map |
 | `secrets.existingSecret` | `tradingagents-secrets` | Secret loaded as environment variables |
-| `persistence.*` | 2Gi PVC | Keeps results, memory log and cache at `~/.tradingagents` |
+| `persistence.*` | 2Gi PVC | Keeps results, memory log and cache at `~/.tradingagents`; `existingClaim` and `volumeName` bind an externally managed PVC/PV |
 
 Each ticker's LLM cost is printed in the job log (`LLM cost <ticker>: $…`) and appended to `costs.jsonl` in the logs volume.
 
@@ -414,6 +414,52 @@ config["checkpoint_enabled"] = True
 ta = TradingAgentsGraph(config=config)
 _, decision = ta.propagate("NVDA", "2026-09-01")
 ```
+
+### Kubernetes PVC and the external SSD
+
+The Helm chart keeps the data directory on a `PersistentVolumeClaim` (2Gi by
+default). On the `minione-rancher` Rancher Desktop cluster, the local-path
+volume is backed by the external SSD: the Rancher Desktop VM disk is
+bind-mounted from `/mnt/ssd/rancher-desktop`. The live memory log, performance
+report, costs and reports are therefore already stored on the SSD.
+
+A PVC alone is not a backup. A VM rebuild, a `helm uninstall`, or a bad
+`local-path` teardown can still delete it. The host-level backup script mirrors
+kube-trader's nightly dump:
+
+```bash
+# On the Rancher Desktop host, not inside the cluster
+install -m 0755 scripts/ta-backup-ssd.sh "$HOME/bin/ta-backup-ssd.sh"
+"$HOME/bin/ta-backup-ssd.sh"
+ls -lh /mnt/ssd/backups/tradingagents-*.tar.gz
+```
+
+It archives the PVC to `/mnt/ssd/backups/tradingagents-<UTC>.tar.gz`, checks
+gzip integrity and size, and keeps 14 days. The matching systemd user units are
+in this repository; copy them into `~/.config/systemd/user/` and enable them
+once:
+
+```bash
+install -m 0644 scripts/ta-backup-ssd.service scripts/ta-backup-ssd.timer \
+  "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now ta-backup-ssd.timer
+```
+
+Restore with the archive, not with a fresh `helm install`:
+
+```bash
+scripts/ta-restore-ssd.sh --force /mnt/ssd/backups/tradingagents-20261218T...tar.gz
+```
+
+The restore script suspends the CronJob, refuses an archive without
+`memory/trading_memory.md`, extracts into the existing PVC, and resumes the
+CronJob. Drill it quarterly into a throwaway PVC or namespace and compare the
+gate rows before trusting it.
+
+For a pre-created external-SSD PV, set `persistence.volumeName` to that PV and
+give the PV `persistentVolumeReclaimPolicy: Retain`. The chart also supports
+`persistence.existingClaim` for a PVC managed outside Helm.
 
 ## Evaluating decisions over time
 
