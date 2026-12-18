@@ -29,7 +29,8 @@ KUBECTL="${KUBECTL:-kubectl}"
 ts=$(date -u +%Y%m%dT%H%M%SZ)
 out="$DEST/tradingagents-$ts.tar.gz"
 tmp="$out.part"
-pod="ta-backup-$ts"
+# Pod names are RFC 1123 lowercase; the archive name keeps the readable T/Z.
+pod="ta-backup-$(date -u +%Y%m%dt%H%M%Sz)"
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG"; }
 cleanup() { "$KUBECTL" -n "$NAMESPACE" delete pod "$pod" --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT

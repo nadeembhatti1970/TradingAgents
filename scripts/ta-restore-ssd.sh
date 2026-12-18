@@ -52,7 +52,7 @@ if ! tar tzf "$archive" | grep -qE '^\./memory/trading_memory\.md$'; then
   exit 1
 fi
 
-pod="ta-restore-$(date -u +%Y%m%dT%H%M%SZ)"
+pod="ta-restore-$(date -u +%Y%m%dt%H%M%Sz)"
 suspended=0
 cleanup() {
   "$KUBECTL" -n "$NAMESPACE" delete pod "$pod" --wait=false >/dev/null 2>&1 || true
